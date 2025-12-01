@@ -1,0 +1,95 @@
+create or replace database new_file1;
+use new_file1;
+
+create or replace stage my_new_stage
+URL='s3://newapiproject123'
+CREDENTIALS = (
+      AWS_KEY_ID ='----' 
+     AWS_SECRET_KEY='-------' )
+    
+     FILE_FORMAT = (TYPE='json');
+list @my_new_stage;
+
+create or replace table bronze_table (
+    raw variant);
+
+ select * from bronze_table;
+ select * from bronze_stream;
+--pipe line
+ create or replace pipe bronze_pipe
+AUTO_INGEST = TRUE
+AS
+copy into bronze_table
+from @my_new_stage
+FILE_FORMAT=(TYPE='JSON');
+
+show pipes like 'bronze_pipe';
+
+create or replace stream bronze_stream
+on table bronze_table;
+
+-- silver table 
+create or replace table silver_table (
+    id int,
+    firstname STRING,
+    age int,
+    email STRING
+);
+
+create or replace task silver_task
+warehouse = compute_wh
+schedule = '1 MINUTE'
+when SYSTEM$STREAM_HAS_DATA('bronze_stream')
+as
+insert into silver_table
+select
+    value:id::int,
+    value:firstname::STRING,
+    value:age::int,
+    value:email::string
+from bronze_stream,
+LATERAL FLATTEN(input => raw);
+alter task silver_task resume;
+
+
+ select * from silver_table;
+-- show tasks like 'silver_task';
+
+create or replace stream silver_stream
+on table silver_table;
+
+select * from silver_stream;
+
+-- gold table 
+create or replace table gold_table (
+    id int,
+    firstname string,
+    age int,
+    email string,
+    age_group string
+);
+-- task
+CREATE OR REPLACE TASK gold_task
+WAREHOUSE = compute_wh
+SCHEDULE = '1 MINUTE'
+WHEN SYSTEM$STREAM_HAS_DATA('silver_stream')
+AS
+INSERT INTO gold_table
+SELECT
+    id,
+    firstname,
+    age,
+    email,
+    CASE 
+        WHEN age < 18 THEN 'TEEN'
+        WHEN age BETWEEN 18 AND 50 THEN 'ADULT'
+        ELSE 'SENIOR'
+    END AS age_group
+FROM silver_stream;
+
+
+ALTER TASK gold_task RESUME;
+
+select * from silver_table;
+select * from silver_stream;
+select  * from gold_table;
